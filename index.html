@@ -69,9 +69,10 @@
     transition: background 0.08s, color 0.08s;
   }
   .touch-btn:active, .touch-btn.pressed {
-    background: rgba(0, 204, 255, 0.2);
-    color: rgba(0, 204, 255, 0.95);
-    border-color: rgba(0, 204, 255, 0.6);
+    background: rgba(0, 204, 255, 0.25);
+    color: rgba(0, 204, 255, 1);
+    border-color: rgba(0, 204, 255, 0.9);
+    box-shadow: 0 0 18px rgba(0, 204, 255, 0.55), inset 0 0 12px rgba(0, 204, 255, 0.15);
   }
   #btn-left  { left:  4%; }
   #btn-right { right: 4%; }
@@ -205,6 +206,7 @@ btnLeft.addEventListener('touchstart', e => {
   if (state === 'playing' && player.lane > 0) {
     player.lane--; player.targetX = laneX(player.lane); player.moving = true;
     sfxMove('left');
+    if (navigator.vibrate) navigator.vibrate(10);
   }
   btnLeft.classList.add('pressed');
 }, { passive: false });
@@ -217,6 +219,7 @@ btnRight.addEventListener('touchstart', e => {
   if (state === 'playing' && player.lane < NUM_LANES - 1) {
     player.lane++; player.targetX = laneX(player.lane); player.moving = true;
     sfxMove('right');
+    if (navigator.vibrate) navigator.vibrate(10);
   }
   btnRight.classList.add('pressed');
 }, { passive: false });
@@ -577,6 +580,13 @@ let state = 'start'; // start | playing | gameover | ranking
 let score = 0, speed = 3, frame = 0;
 let highScore = (getPlayerScores()[0]) || 0;
 
+// ── Visual effects state ──────────────────────────────────────────────────────
+let shakeFrames = 0, shakeAmt = 0;
+let speedFlash = 0;
+let nearMissFlash = 0, nearMissColor = '#ff6600';
+let rankBarProgress = 0;
+let prevState = 'start';
+
 // ── Player ───────────────────────────────────────────────────────────────────
 const player = {
   x: laneX(1), targetX: laneX(1),
@@ -684,7 +694,9 @@ function makeBuilding(bx, by, bw, bh) {
         wins.push({
           x: bx + col * 9 + 2, y: by + row * 13 + 3,
           lit: Math.random() > 0.25,
-          color: Math.random() > 0.6 ? '#ff6600' : Math.random() > 0.5 ? '#0066ff' : '#ffcc44'
+          color: Math.random() > 0.6 ? '#ff6600' : Math.random() > 0.5 ? '#0066ff' : '#ffcc44',
+          phase: Math.random() * Math.PI * 2,
+          flickSpeed: 0.004 + Math.random() * 0.018
         });
       }
     }
@@ -747,7 +759,7 @@ function drawBuildings() {
 
     b.wins.forEach(w => {
       if (w.lit) {
-        ctx.globalAlpha = 0.55 + Math.random() * 0.1;
+        ctx.globalAlpha = 0.48 + 0.12 * Math.sin(frame * w.flickSpeed + w.phase);
         ctx.fillStyle = w.color;
         ctx.fillRect(w.x, w.y, 5, 7);
         ctx.globalAlpha = 1;
@@ -1020,22 +1032,43 @@ function drawStartScreen() {
   // Decorative lines
   ctx.strokeStyle = 'rgba(255, 100, 0, 0.3)';
   ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(60, BASE_H / 2 - 110); ctx.lineTo(BASE_W - 60, BASE_H / 2 - 110); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(60, BASE_H / 2 + 90); ctx.lineTo(BASE_W - 60, BASE_H / 2 + 90); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(60, BASE_H / 2 - 115); ctx.lineTo(BASE_W - 60, BASE_H / 2 - 115); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(60, BASE_H / 2 + 100); ctx.lineTo(BASE_W - 60, BASE_H / 2 + 100); ctx.stroke();
+
+  // ── Glitch effect on title ────────────────────────────────────────────────
+  const glitch = Math.random() < 0.06;
+  if (glitch) {
+    const gOff = (Math.random() - 0.5) * 10;
+    ctx.font = 'bold 38px Courier New';
+    ctx.globalAlpha = 0.4;
+    ctx.fillStyle = '#ff0044';
+    ctx.fillText('BLADE RUNNER', BASE_W / 2 + gOff + 2, BASE_H / 2 - 80);
+    ctx.fillStyle = '#00ffff';
+    ctx.fillText('BLADE RUNNER', BASE_W / 2 + gOff - 2, BASE_H / 2 - 80);
+    ctx.globalAlpha = 1;
+  }
 
   ctx.font = 'bold 38px Courier New';
   ctx.fillStyle = '#ff6600';
   ctx.shadowColor = '#ff6600';
   ctx.shadowBlur = 25;
-  ctx.fillText('BLADE RUNNER', BASE_W / 2, BASE_H / 2 - 65);
+  ctx.fillText('BLADE RUNNER', BASE_W / 2, BASE_H / 2 - 80);
 
   ctx.font = 'bold 22px Courier New';
   ctx.fillStyle = '#00ccff';
   ctx.shadowColor = '#00ccff';
   ctx.shadowBlur = 18;
-  ctx.fillText('HIGHWAY  2049', BASE_W / 2, BASE_H / 2 - 30);
+  ctx.fillText('HIGHWAY  2049', BASE_W / 2, BASE_H / 2 - 45);
 
   ctx.shadowBlur = 0;
+
+  // Hi-score
+  if (highScore > 0) {
+    ctx.font = '11px Courier New';
+    ctx.fillStyle = 'rgba(255, 200, 0, 0.75)';
+    ctx.fillText('◈  RECORDE: ' + String(Math.floor(highScore)).padStart(6, '0') + '  ◈', BASE_W / 2, BASE_H / 2 - 18);
+  }
+
   ctx.font = '11px Courier New';
   ctx.fillStyle = 'rgba(200, 200, 200, 0.7)';
   ctx.fillText('Desvie do tráfego na estrada neon', BASE_W / 2, BASE_H / 2 + 15);
@@ -1162,7 +1195,7 @@ function drawRankingScreen() {
     scores.forEach((s, i) => {
       const y   = listY + i * 40;
       const col = rankColors[i] || accent;
-      const bw  = Math.max(4, Math.floor((s / maxS) * barMaxW));
+      const bw  = Math.max(4, Math.floor((s / maxS) * barMaxW * rankBarProgress));
 
       // Rank badge
       ctx.textAlign = 'left';
@@ -1204,6 +1237,28 @@ function drawRankingScreen() {
   ctx.restore();
 }
 
+// ── Scanlines & vignette ──────────────────────────────────────────────────────
+function drawScanlines() {
+  ctx.save();
+  ctx.globalAlpha = 0.045;
+  ctx.fillStyle = '#000000';
+  for (let y = 0; y < BASE_H; y += 3) {
+    ctx.fillRect(0, y, BASE_W, 1);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+function drawVignette() {
+  ctx.save();
+  const vg = ctx.createRadialGradient(BASE_W / 2, BASE_H / 2, BASE_H * 0.28, BASE_W / 2, BASE_H / 2, BASE_H * 0.82);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(0,0,0,0.72)');
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, BASE_W, BASE_H);
+  ctx.restore();
+}
+
 // ── Collision ─────────────────────────────────────────────────────────────────
 function collides(a, b) {
   const margin = 8; // slight forgiveness
@@ -1226,7 +1281,24 @@ function startGame() {
 
 // ── Main loop ─────────────────────────────────────────────────────────────────
 function loop() {
+  // Reset ranking bar animation on state entry
+  if (state === 'ranking' && prevState !== 'ranking') rankBarProgress = 0;
+  prevState = state;
+
   ctx.clearRect(0, 0, BASE_W, BASE_H);
+
+  // ── Camera shake ─────────────────────────────────────────────────────────
+  let isShaking = false;
+  if (shakeFrames > 0) {
+    ctx.save();
+    ctx.translate(
+      (Math.random() - 0.5) * shakeAmt * 2,
+      (Math.random() - 0.5) * shakeAmt
+    );
+    isShaking = true;
+    shakeFrames--;
+    shakeAmt *= 0.88;
+  }
 
   drawSky();
   drawBuildings();
@@ -1238,7 +1310,7 @@ function loop() {
 
     // Score & speed ramp
     score += 0.12 + speed * 0.01;
-    if (frame % 280 === 0) speed = Math.min(speed + 0.25, 12);
+    if (frame % 280 === 0) { speed = Math.min(speed + 0.25, 12); speedFlash = 1.0; }
     if (score > highScore) highScore = score;
 
     // Spawn traffic
@@ -1260,8 +1332,15 @@ function loop() {
         sfxExplode();
         savePlayerScore(score);
         if (score > highScore) highScore = score;
+        shakeFrames = 22; shakeAmt = 9;
+        if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
         state = 'gameover';
         updateStartBtn();
+      } else {
+        // Near-miss detection
+        const nmX = Math.abs(player.x - c.x) < (player.w + c.w) / 2 + 12;
+        const nmY = Math.abs(player.y - c.y) < (player.h + c.h) / 2 + 18;
+        if (nmX && nmY) { nearMissFlash = 0.7; nearMissColor = c.color; }
       }
       if (c.y > BASE_H + 100) traffic.splice(i, 1);
     }
@@ -1286,8 +1365,38 @@ function loop() {
     drawGameOverScreen();
   } else if (state === 'ranking') {
     frame++;
+    rankBarProgress = Math.min(1, rankBarProgress + 0.05);
     drawRain();
     drawRankingScreen();
+  }
+
+  // ── Restore shake transform ───────────────────────────────────────────────
+  if (isShaking) ctx.restore();
+
+  // ── Post-processing overlays (no shake) ──────────────────────────────────
+  drawVignette();
+  drawScanlines();
+
+  // Speed flash
+  if (speedFlash > 0) {
+    ctx.save();
+    ctx.globalAlpha = speedFlash * 0.25;
+    ctx.fillStyle = '#ff8800';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+    ctx.restore();
+    speedFlash *= 0.82;
+    if (speedFlash < 0.01) speedFlash = 0;
+  }
+
+  // Near-miss flash
+  if (nearMissFlash > 0) {
+    ctx.save();
+    ctx.globalAlpha = nearMissFlash * 0.35;
+    ctx.fillStyle = nearMissColor;
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+    ctx.restore();
+    nearMissFlash *= 0.78;
+    if (nearMissFlash < 0.01) nearMissFlash = 0;
   }
 
   requestAnimationFrame(loop);
