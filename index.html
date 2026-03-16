@@ -157,6 +157,24 @@ const BASE_W = 480, BASE_H = 720;
 canvas.width  = BASE_W;
 canvas.height = BASE_H;
 
+// ── Player Identity (URL params) ──────────────────────────────────────────────
+const urlParams    = new URLSearchParams(window.location.search);
+const PLAYER_NAME  = (urlParams.get('nome') || 'CORREDOR').toUpperCase().slice(0, 16);
+const PLAYER_GENDER = (urlParams.get('genero') || 'm').toLowerCase();
+
+// ── Local Score Storage ───────────────────────────────────────────────────────
+const SCORE_KEY = 'brh2049_' + PLAYER_NAME;
+function getPlayerScores() {
+  try { return JSON.parse(localStorage.getItem(SCORE_KEY)) || []; }
+  catch(e) { return []; }
+}
+function savePlayerScore(s) {
+  const arr = getPlayerScores();
+  arr.push(Math.floor(s));
+  arr.sort((a, b) => b - a);
+  localStorage.setItem(SCORE_KEY, JSON.stringify(arr.slice(0, 5)));
+}
+
 // ── Touch / mobile detection & controls ──────────────────────────────────────
 const isTouchDevice = () => navigator.maxTouchPoints > 0 || 'ontouchstart' in window;
 
@@ -212,12 +230,23 @@ btnStart.addEventListener('touchstart', e => {
 }, { passive: false });
 
 // Swipe detection on canvas as alternative gesture
-let swipeStartX = null;
+let swipeStartX = null, swipeStartY = null;
 canvas.addEventListener('touchstart', e => {
   swipeStartX = e.touches[0].clientX;
+  swipeStartY = e.touches[0].clientY;
 }, { passive: false });
 canvas.addEventListener('touchend', e => {
-  if (swipeStartX === null || state !== 'playing') { swipeStartX = null; return; }
+  // Swipe up in gameover → ranking; tap in ranking → new game
+  if (state === 'gameover') {
+    const dy = e.changedTouches[0].clientY - (swipeStartY || e.changedTouches[0].clientY);
+    if (dy < -30) { state = 'ranking'; }
+    swipeStartX = null; swipeStartY = null; return;
+  }
+  if (state === 'ranking') {
+    initAudio(); resumeAudio(); startGame();
+    swipeStartX = null; swipeStartY = null; return;
+  }
+  if (swipeStartX === null || state !== 'playing') { swipeStartX = null; swipeStartY = null; return; }
   const dx = e.changedTouches[0].clientX - swipeStartX;
   if (Math.abs(dx) > 20) {
     if (dx < 0 && player.lane > 0) {
@@ -226,7 +255,7 @@ canvas.addEventListener('touchend', e => {
       player.lane++; player.targetX = laneX(player.lane); sfxMove('right');
     }
   }
-  swipeStartX = null;
+  swipeStartX = null; swipeStartY = null;
 }, { passive: false });
 
 // ── AUDIO ENGINE ─────────────────────────────────────────────────────────────
@@ -471,6 +500,70 @@ function sfxExplode() {
   alarm.start(now + 0.1); alarm.stop(now + 1.2);
 }
 
+// ── Avatar Pixel Art ──────────────────────────────────────────────────────────
+// Each row = 10 chars; '.' = transparent; letters = palette key
+const AVATAR_PALETTES = {
+  m: { H:'#1a0d00', S:'#c8956c', E:'#ff6600', C:'#252015', N:'#ff8800', W:'#d4c4a0', B:'#111111' },
+  f: { H:'#0d0018', S:'#c8956c', E:'#00ccff', C:'#0d0d2e', N:'#cc00ff', W:'#d0d0ff', B:'#0d0d22' },
+};
+const AVATAR_ART = {
+  // Deckard — trench coat, short dark hair, orange neon eyes
+  m: [
+    '..HHHH....',
+    '.HSSSSSH..',
+    '.HSEESSH..',
+    '.HSSSSSH..',
+    '..SWWWS...',
+    '.CCCCCCC..',
+    'CCCCCCCCCC',
+    'CCNCCCNCCC',
+    'CCCCCCCCCC',
+    '.CCCCCCC..',
+    '..BBBBBB..',
+    '..BBBBBB..',
+    '..BB..BB..',
+    '..BB..BB..',
+  ],
+  // Joi — wide dark hair with neon tint, cyan eyes, sleek outfit
+  f: [
+    '.HHHHHHHH.',
+    'HHSSSSSSHH',
+    'HHSESESSHH',
+    'HHSSSSSSHH',
+    '.HSWWWWSH.',
+    '.CCCCCCC..',
+    'CCCCCCCCCC',
+    'CCNCCCNCCC',
+    'CCCCCCCCCC',
+    '.CCCCCCC..',
+    '..BBBBBB..',
+    '..BBBBBB..',
+    '..BB..BB..',
+    '..BB..BB..',
+  ],
+};
+
+function drawAvatar(ax, ay, gender, scale) {
+  const art = AVATAR_ART[gender]      || AVATAR_ART.m;
+  const pal = AVATAR_PALETTES[gender] || AVATAR_PALETTES.m;
+  const ps  = scale || 3;
+  ctx.save();
+  art.forEach((row, ry) => {
+    for (let col = 0; col < row.length; col++) {
+      const ch = row[col];
+      if (ch === '.') continue;
+      const color = pal[ch];
+      if (!color) continue;
+      ctx.shadowBlur  = (ch === 'E' || ch === 'N') ? 8 : 0;
+      ctx.shadowColor = color;
+      ctx.fillStyle   = color;
+      ctx.fillRect(ax + col * ps, ay + ry * ps, ps, ps);
+    }
+  });
+  ctx.shadowBlur = 0;
+  ctx.restore();
+}
+
 // ── Road layout ──────────────────────────────────────────────────────────────
 const ROAD_L = 70, ROAD_R = 410;
 const ROAD_W = ROAD_R - ROAD_L;
@@ -480,8 +573,9 @@ const LANE_W = ROAD_W / NUM_LANES;
 function laneX(lane) { return ROAD_L + (lane + 0.5) * LANE_W; }
 
 // ── State ────────────────────────────────────────────────────────────────────
-let state = 'start'; // start | playing | gameover
-let score = 0, highScore = 0, speed = 3, frame = 0;
+let state = 'start'; // start | playing | gameover | ranking
+let score = 0, speed = 3, frame = 0;
+let highScore = (getPlayerScores()[0]) || 0;
 
 // ── Player ───────────────────────────────────────────────────────────────────
 const player = {
@@ -512,6 +606,7 @@ document.addEventListener('keydown', e => {
       e.preventDefault();
     }
   }
+  if (e.code === 'KeyR' && (state === 'gameover' || state === 'ranking')) { state = 'ranking'; }
   if ((e.code === 'Space' || e.code === 'Enter') && state !== 'playing') startGame();
 });
 document.addEventListener('keyup', e => {
@@ -875,11 +970,14 @@ function drawHUD() {
   ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(0, 56); ctx.lineTo(BASE_W, 56); ctx.stroke();
 
-  // Title
+  // Title + player name
   ctx.font = 'bold 9px Courier New';
   ctx.fillStyle = 'rgba(255, 100, 0, 0.6)';
   ctx.textAlign = 'center';
-  ctx.fillText('B L A D E   R U N N E R :   H I G H W A Y   2 0 4 9', BASE_W / 2, 13);
+  const hudTitle = PLAYER_NAME !== 'CORREDOR'
+    ? 'BRH · 2049  ◈  ' + PLAYER_NAME
+    : 'B L A D E   R U N N E R :   H I G H W A Y   2 0 4 9';
+  ctx.fillText(hudTitle, BASE_W / 2, 13);
 
   // Score
   ctx.font = 'bold 16px Courier New';
@@ -1000,6 +1098,109 @@ function drawGameOverScreen() {
     ctx.fillText(restartHint, BASE_W / 2, BASE_H / 2 + 60);
   }
 
+  ctx.font = '10px Courier New';
+  ctx.fillStyle = 'rgba(0, 200, 255, 0.55)';
+  ctx.shadowBlur = 0;
+  const rankHint = isTouchDevice() ? 'DESLIZE PARA CIMA  ◈  VER RANKING' : 'R  ◈  VER RANKING';
+  ctx.fillText(rankHint, BASE_W / 2, BASE_H / 2 + 86);
+
+  ctx.restore();
+}
+
+// ── Ranking Screen ────────────────────────────────────────────────────────────
+function drawRankingScreen() {
+  const scores  = getPlayerScores();
+  const gender  = PLAYER_GENDER;
+  const accent  = gender === 'f' ? '#00ccff' : '#ff6600';
+  const neonBg  = gender === 'f' ? '0,200,255' : '255,100,0';
+
+  ctx.fillStyle = 'rgba(0,0,0,0.90)';
+  ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+  ctx.save();
+
+  // Decorative lines
+  ctx.strokeStyle = `rgba(${neonBg}, 0.35)`;
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(50, 72); ctx.lineTo(BASE_W - 50, 72); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(50, BASE_H - 72); ctx.lineTo(BASE_W - 50, BASE_H - 72); ctx.stroke();
+
+  // Title
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 14px Courier New';
+  ctx.fillStyle = accent;
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 14;
+  ctx.fillText('◈  SEUS RECORDES  ◈', BASE_W / 2, 50);
+  ctx.shadowBlur = 0;
+
+  // Avatar (scale 4 = 40×56)
+  const AS = 4;
+  const AW = 10 * AS, AH = 14 * AS;
+  const AX = BASE_W / 2 - AW / 2, AY = 84;
+  drawAvatar(AX, AY, gender, AS);
+
+  // Player name
+  ctx.font = 'bold 15px Courier New';
+  ctx.fillStyle = '#ffffff';
+  ctx.shadowColor = accent;
+  ctx.shadowBlur = 14;
+  ctx.fillText(PLAYER_NAME, BASE_W / 2, AY + AH + 18);
+  ctx.shadowBlur = 0;
+
+  // Score list
+  const listY   = AY + AH + 44;
+  const maxS    = scores[0] || 1;
+  const barMaxW = 240;
+  const rankColors = ['#ffd700','#c0c0c0','#cd7f32', accent, accent];
+
+  if (scores.length === 0) {
+    ctx.font = '11px Courier New';
+    ctx.fillStyle = 'rgba(200,200,200,0.5)';
+    ctx.fillText('Nenhum recorde ainda. Jogue para registrar!', BASE_W / 2, listY + 20);
+  } else {
+    scores.forEach((s, i) => {
+      const y   = listY + i * 40;
+      const col = rankColors[i] || accent;
+      const bw  = Math.max(4, Math.floor((s / maxS) * barMaxW));
+
+      // Rank badge
+      ctx.textAlign = 'left';
+      ctx.font = 'bold 13px Courier New';
+      ctx.fillStyle = col;
+      ctx.shadowColor = col;
+      ctx.shadowBlur = 5;
+      ctx.fillText('#' + (i + 1), 58, y);
+
+      // Score value
+      ctx.font = 'bold 15px Courier New';
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowBlur = 0;
+      ctx.fillText(String(s).padStart(6, '0'), 88, y);
+
+      // Bar background
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = col;
+      ctx.fillRect(162, y - 13, barMaxW, 15);
+      // Bar fill
+      ctx.globalAlpha = 0.75;
+      ctx.fillRect(162, y - 13, bw, 15);
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  // Blink restart hint
+  const blink = Math.floor(frame / 28) % 2 === 0;
+  if (blink) {
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 12px Courier New';
+    ctx.fillStyle = accent;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = 10;
+    const hint = isTouchDevice() ? '▶  TOQUE PARA JOGAR NOVAMENTE' : '▶  ESPAÇO PARA JOGAR NOVAMENTE';
+    ctx.fillText(hint, BASE_W / 2, BASE_H - 44);
+  }
+
   ctx.restore();
 }
 
@@ -1057,6 +1258,8 @@ function loop() {
         explode(player.x, player.y, '#00ccff');
         explode(c.x, c.y, c.color);
         sfxExplode();
+        savePlayerScore(score);
+        if (score > highScore) highScore = score;
         state = 'gameover';
         updateStartBtn();
       }
@@ -1081,6 +1284,10 @@ function loop() {
     drawRain();
     drawHUD();
     drawGameOverScreen();
+  } else if (state === 'ranking') {
+    frame++;
+    drawRain();
+    drawRankingScreen();
   }
 
   requestAnimationFrame(loop);
